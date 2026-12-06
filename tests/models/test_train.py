@@ -15,6 +15,7 @@ from src.models.train import (
     VAL_FRAC,
     CANDIDATE_MODELS,
     EvaluationResult,
+    HYPERPARAMETER_GRIDS,
     baseline_predictions,
     evaluate,
     prepare_xy,
@@ -22,6 +23,7 @@ from src.models.train import (
     select_best_model,
     split_chronological,
     train_candidate_models,
+    tune_model,
 )
 
 
@@ -193,3 +195,52 @@ def test_candidate_models_defined() -> None:
         "ridge_regression",
         "random_forest",
     }
+
+
+def test_hyperparameter_grids_defined() -> None:
+    """HYPERPARAMETER_GRIDS should define grids for tunable models."""
+    assert "ridge_regression" in HYPERPARAMETER_GRIDS
+    assert "random_forest" in HYPERPARAMETER_GRIDS
+    assert "alpha" in HYPERPARAMETER_GRIDS["ridge_regression"]
+    assert "n_estimators" in HYPERPARAMETER_GRIDS["random_forest"]
+
+
+def test_tune_model_ridge(panel_df: pd.DataFrame) -> None:
+    """tune_model should tune Ridge alpha and return a fitted estimator."""
+    X = panel_df[["feat_1", "feat_2"]].iloc[:60]
+    y = panel_df["target_20d"].iloc[:60]
+    from sklearn.linear_model import Ridge
+
+    estimator = Ridge(random_state=42)
+    best_est, best_params = tune_model(
+        "ridge_regression", estimator, X, y, cv=2
+    )
+    assert best_est is not None
+    assert "alpha" in best_params
+    assert best_params["alpha"] in HYPERPARAMETER_GRIDS["ridge_regression"]["alpha"]
+
+
+def test_tune_model_no_grid_skips(panel_df: pd.DataFrame) -> None:
+    """tune_model should return the estimator unchanged when no grid exists."""
+    X = panel_df[["feat_1", "feat_2"]].iloc[:60]
+    y = panel_df["target_20d"].iloc[:60]
+    from sklearn.linear_model import LinearRegression
+
+    estimator = LinearRegression()
+    best_est, best_params = tune_model(
+        "linear_regression", estimator, X, y, cv=2
+    )
+    assert best_params == {}
+    assert best_est is estimator
+
+
+def test_train_candidate_models_with_tune(panel_df: pd.DataFrame) -> None:
+    """train_candidate_models should tune when tune=True."""
+    X = panel_df[["feat_1", "feat_2"]].iloc[:60]
+    y = panel_df["target_20d"].iloc[:60]
+    X_val = panel_df[["feat_1", "feat_2"]].iloc[60:90]
+    y_val = panel_df["target_20d"].iloc[60:90]
+
+    fitted, results = train_candidate_models(X, y, X_val, y_val, tune=True)
+    assert set(fitted.keys()) == set(CANDIDATE_MODELS.keys())
+    assert set(results.keys()) == set(CANDIDATE_MODELS.keys())

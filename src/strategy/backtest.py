@@ -395,6 +395,207 @@ def simulate_momentum_strategy(
     ).sort_index()
 
 
+def simulate_exact_strategy(
+    predictions: pd.DataFrame,
+    prices: pd.DataFrame,
+    *,
+    top_n: int = DEFAULT_TOP_N,
+    transaction_cost: float = DEFAULT_TRANSACTION_COST,
+    slippage: float = DEFAULT_SLIPPAGE,
+    initial_capital: float = 100000.0,
+    prediction_date_column: str = "date",
+    ticker_column: str = "ticker",
+    predicted_return_column: str = "predicted_return",
+    rank_column: str = "rank",
+    stop_loss: Optional[float] = None,
+    position_sizing: str = "equal",
+) -> tuple[pd.Series, pd.DataFrame, pd.DataFrame]:
+    """Exact iteration-based simulation with capital reinvestment.
+
+    Iterates through each rebalancing period row-by-row, tracks a running
+    capital balance, applies transaction costs on turnover, and reinvests
+    capital gains. Optionally applies a stop-loss rule and confidence-based
+    position sizing.
+
+    Args:
+        predictions: Long-format DataFrame with ticker, date, predicted_return
+            and rank columns.
+        prices: Date x ticker price panel.
+        top_n: Maximum number of companies to hold.
+        transaction_cost: Transaction cost rate applied to notional traded.
+        slippage: Slippage rate applied to notional traded.
+        initial_capital: Starting capital.
+        prediction_date_column: Name of the date column in predictions.
+        ticker_column: Name of the ticker column.
+        predicted_return_column: Name of the predicted return column.
+        rank_column: Name of the rank column.
+        stop_loss: Optional stop-loss threshold (e.g., -0.05 for -5%). When
+            triggered, the position is sold and capital is held in cash for
+            the remainder of the period.
+        position_sizing: ``"equal"`` or ``"confidence"``. ``"confidence"``
+            allocates weights proportional to predicted return (clipped to
+            positive).
+
+    Returns:
+        A tuple of (daily_returns, holdings, trade_log).
+        - daily_returns: Series indexed by date with portfolio daily returns.
+        - holdings: DataFrame of holdings at each rebalancing date.
+        - trade_log: DataFrame of trades executed at each rebalancing date.
+    """
+    required = {
+        prediction_date_column,
+        ticker_column,
+        predicted_return_column,
+        rank_column,
+    }
+    missing = required - set(predictions.columns)
+    if missing:
+        raise ValueError(f"Missing prediction columns: {missing}")
+
+    rebalance_dates = _monthly_rebalancing_dates(prices.index)
+    if len(rebalance_dates) < 2:
+        return (
+            pd.Series(dtype=float, name="exact_strategy_return"),
+            pd.DataFrame(),
+            pd.DataFrame(),
+        )
+
+    all_dates = prices.index
+    capital = float(initial_capital)
+    prev_weights: dict[str, float] = {}
+    daily_returns: list[tuple[pd.Timestamp, float]] = []
+    holdings_records: list[dict] = []
+    trade_log: list[dict] = []
+    total_transaction_costs = 0.0
+
+    for i, rd in enumerate(rebalance_dates):
+        next_rd = (
+            rebalance_dates[i + 1] if i + 1 < len(rebalance_dates) else all_dates[-1]
+        )
+        rd_snap = _snap_to_price_date(rd, prices.index)
+        next_rd_snap = _snap_to_price_date(next_rd, prices.index)
+        if rd_snap is None or next_rd_snap is None:
+            continue
+
+        # Get predictions available on or before this rebalancing date.
+        eligible = predictions[predictions[prediction_date_column] <= rd]
+        if eligible.empty:
+            continue
+        latest = eligible.sort_values(prediction_date_column).groupby(ticker_column).tail(1)
+        top = latest[latest[rank_column] <= top_n].copy()
+        if top.empty:
+            continue
+
+        # Determine weights.
+        if position_sizing == "confidence" and predicted_return_column in top.columns:
+            scores = top[predicted_return_column].clip(lower=0.0)
+            if scores.sum() > 0:
+                weights = {
+                    row[ticker_column]: float(score)
+                    for (_, row), score in zip(top.iterrows(), scores / scores.sum())
+                }
+            else:
+                w = 1.0 / len(top)
+                weights = {row[ticker_column]: w for _, row in top.iterrows()}
+        else:
+            w = 1.0 / len(top)
+            weights = {row[ticker_column]: w for _, row in top.iterrows()}
+
+        # Transaction costs on turnover (sell old + buy new).
+        all_tickers = set(prev_weights) | set(weights)
+        turnover = sum(abs(weights.get(t, 0.0) - prev_weights.get(t, 0.0)) for t in all_tickers)
+        cost = turnover * (transaction_cost + slippage) * capital
+        capital -= cost
+        total_transaction_costs += cost
+
+        # Log trades.
+        for ticker in all_tickers:
+            old_w = prev_weights.get(ticker, 0.0)
+            new_w = weights.get(ticker, 0.0)
+            delta = new_w - old_w
+            if abs(delta) > 1e-9:
+                trade_log.append(
+                    {
+                        "date": rd,
+                        "ticker": ticker,
+                        "action": "buy" if delta > 0 else "sell",
+                        "weight_change": delta,
+                        "capital_at_trade": capital,
+                    }
+                )
+
+        holdings_records.append(
+            {
+                "rebalance_date": rd,
+                "tickers": list(weights.keys()),
+                "n_companies": len(weights),
+                "capital_before_period": capital,
+                "transaction_cost": cost,
+            }
+        )
+
+        # Hold over the period (rd_snap, next_rd_snap].
+        period_mask = (all_dates > rd_snap) & (all_dates <= next_rd_snap)
+        period_dates = all_dates[period_mask]
+        if period_dates.empty:
+            prev_weights = weights
+            continue
+
+        # Compute per-stock returns over the period.
+        start_prices = prices.loc[rd_snap, list(weights.keys())]
+        end_prices = prices.loc[period_dates, list(weights.keys())].iloc[-1]
+        stock_returns = (end_prices / start_prices - 1.0).to_dict()
+
+        # Apply stop-loss: if a stock drops below threshold, cap its loss.
+        if stop_loss is not None:
+            for t in list(stock_returns.keys()):
+                if stock_returns[t] <= stop_loss:
+                    stock_returns[t] = stop_loss
+                    logger.info("Stop-loss triggered for %s at %.2f%%", t, stop_loss * 100)
+
+        # Capital-weighted period return (exact reinvestment).
+        period_return = sum(weights[t] * stock_returns[t] for t in weights)
+        capital = capital * (1.0 + period_return)
+
+        # Approximate daily returns for the equity curve.
+        n_days = len(period_dates)
+        daily_ret = (1.0 + period_return) ** (1.0 / n_days) - 1.0 if n_days else 0.0
+        for d in period_dates:
+            daily_returns.append((d, daily_ret))
+
+        prev_weights = weights
+
+    returns_series = pd.Series(
+        [r for _, r in daily_returns],
+        index=pd.DatetimeIndex([d for d, _ in daily_returns]),
+        name="exact_strategy_return",
+    ).sort_index()
+
+    holdings = pd.DataFrame(holdings_records)
+    trades = pd.DataFrame(trade_log)
+    logger.info(
+        "Exact simulation complete: final_capital=%.2f total_costs=%.2f",
+        capital,
+        total_transaction_costs,
+    )
+    return returns_series, holdings, trades
+
+
+def compute_rolling_returns(
+    returns: pd.Series, window: int = 63
+) -> pd.Series:
+    """Compute rolling cumulative returns over a window.
+
+    Args:
+        returns: Series of daily returns.
+        window: Rolling window in trading days (default 63 ~ 3 months).
+
+    Returns:
+        Series of rolling cumulative returns.
+    """
+    return returns.rolling(window).apply(lambda x: np.prod(1.0 + x) - 1.0, raw=True)
+
+
 def compute_performance_metrics(
     returns: pd.Series,
     benchmark_returns: Optional[pd.Series] = None,

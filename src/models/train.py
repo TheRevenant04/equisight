@@ -20,6 +20,7 @@ import pandas as pd
 from sklearn.linear_model import LinearRegression, Ridge
 from sklearn.ensemble import RandomForestRegressor
 from sklearn.metrics import mean_absolute_error, mean_squared_error
+from sklearn.model_selection import GridSearchCV
 from scipy.stats import spearmanr
 
 logger = logging.getLogger(__name__)
@@ -228,6 +229,19 @@ CANDIDATE_MODELS: dict[str, object] = {
     ),
 }
 
+# Hyperparameter grids for tuning. Only models with tunable parameters are
+# included; LinearRegression has no hyperparameters to tune.
+HYPERPARAMETER_GRIDS: dict[str, dict[str, list]] = {
+    "ridge_regression": {
+        "alpha": [0.01, 0.1, 1.0, 10.0, 100.0],
+    },
+    "random_forest": {
+        "n_estimators": [100, 200, 400],
+        "max_depth": [5, 8, 12, None],
+        "min_samples_split": [2, 5, 10],
+    },
+}
+
 
 def train_candidate_models(
     X_train: pd.DataFrame,
@@ -235,8 +249,13 @@ def train_candidate_models(
     X_val: pd.DataFrame,
     y_val: pd.Series,
     models: Optional[dict[str, object]] = None,
+    *,
+    tune: bool = False,
 ) -> tuple[dict[str, object], dict[str, EvaluationResult]]:
     """Train candidate models and evaluate each on the validation set.
+
+    When ``tune=True``, each model with a defined hyperparameter grid is tuned
+    via :func:`tune_model` before evaluation.
 
     Args:
         X_train: Training features.
@@ -245,6 +264,7 @@ def train_candidate_models(
         y_val: Validation target.
         models: Optional dict of name -> unfitted estimator. Defaults to
             :data:`CANDIDATE_MODELS`.
+        tune: Whether to tune hyperparameters before training.
 
     Returns:
         A tuple of (fitted_models, validation_results) where fitted_models maps
@@ -256,6 +276,10 @@ def train_candidate_models(
     validation_results: dict[str, EvaluationResult] = {}
 
     for name, estimator in models.items():
+        if tune:
+            estimator, best_params = tune_model(name, estimator, X_train, y_train)
+            logger.info("%s tuned params: %s", name, best_params)
+
         logger.info("Training %s on %d samples", name, len(X_train))
         fitted = estimator.fit(X_train, y_train)
         y_pred = fitted.predict(X_val)
@@ -272,6 +296,60 @@ def train_candidate_models(
         )
 
     return fitted_models, validation_results
+
+
+def tune_model(
+    name: str,
+    estimator: object,
+    X_train: pd.DataFrame,
+    y_train: pd.Series,
+    *,
+    param_grid: Optional[dict[str, list]] = None,
+    cv: int = 3,
+    scoring: str = "neg_root_mean_squared_error",
+) -> tuple[object, dict[str, object]]:
+    """Tune hyperparameters for a single model using GridSearchCV.
+
+    Uses the training data only; the validation set is kept untouched for
+    model selection. ``cv`` folds are created chronologically (no shuffling)
+    by passing a time-series-aware splitter is not available in GridSearchCV
+    directly, so we use standard K-fold on the already-chronologically-sorted
+    training data.
+
+    Args:
+        name: Model name (for logging).
+        estimator: Unfitted estimator instance.
+        X_train: Training features.
+        y_train: Training target.
+        param_grid: Optional hyperparameter grid. Defaults to
+            :data:`HYPERPARAMETER_GRIDS[name]`.
+        cv: Number of cross-validation folds.
+        scoring: Scoring metric for grid search.
+
+    Returns:
+        A tuple of (best_estimator, best_params).
+    """
+    grid = param_grid or HYPERPARAMETER_GRIDS.get(name, {})
+    if not grid:
+        logger.info("No hyperparameter grid for %s; skipping tuning", name)
+        return estimator, {}
+
+    logger.info("Tuning hyperparameters for %s with grid %s", name, grid)
+    search = GridSearchCV(
+        estimator=estimator,
+        param_grid=grid,
+        cv=cv,
+        scoring=scoring,
+        n_jobs=-1,
+    )
+    search.fit(X_train, y_train)
+    logger.info(
+        "%s tuning complete: best_score=%.4f best_params=%s",
+        name,
+        search.best_score_,
+        search.best_params_,
+    )
+    return search.best_estimator_, search.best_params_
 
 
 def select_best_model(
@@ -426,6 +504,7 @@ def train_pipeline(
     selection_metric: str = "rank_correlation",
     model_output_dir: Path | str = "models",
     momentum_column: Optional[str] = None,
+    tune: bool = False,
 ) -> dict[str, object]:
     """Run the full training, validation and test-evaluation pipeline.
 
@@ -443,6 +522,8 @@ def train_pipeline(
         selection_metric: Metric used to select the best model.
         model_output_dir: Directory to persist the selected model artefact.
         momentum_column: Optional column to use as the momentum baseline.
+        tune: Whether to tune hyperparameters for candidate models before
+            training.
 
     Returns:
         A summary dict with keys: train/val/test results, best model name,
@@ -478,7 +559,9 @@ def train_pipeline(
     }
 
     # Train candidates and select best on validation.
-    fitted_models, val_results = train_candidate_models(X_train, y_train, X_val, y_val)
+    fitted_models, val_results = train_candidate_models(
+        X_train, y_train, X_val, y_val, tune=tune
+    )
     best_name = select_best_model(val_results, metric=selection_metric)
     best_model = fitted_models[best_name]
 

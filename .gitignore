@@ -12,3 +12,10 @@ wheels/
 # Model artefacts (root output dir only)
 /models/
 *.joblib
+
+# Pytest
+.pytest_cache/
+
+# Jupyter
+.ipynb_checkpoints/
+

@@ -1,0 +1,38 @@
+# Cron configuration for Equisight automated pipeline runs.
+#
+# Install with:
+#   crontab equisight.cron
+#
+# View with:
+#   crontab -l
+#
+# Remove with:
+#   crontab -r
+
+# SHELL and PATH for reliable command execution.
+SHELL=/bin/bash
+PATH=/usr/local/bin:/usr/bin:/bin
+
+# ---------------------------------------------------------------------------
+# Example schedules (uncomment and adjust as needed).
+#
+# Run the full pipeline every day at 02:00 UTC (after market close / before
+# next session). Adjust the RETRAIN_FREQUENCY days via environment variable.
+# ---------------------------------------------------------------------------
+
+# Full pipeline daily at 02:00 UTC.
+# 0 2 * * * /usr/bin/python -m src.pipeline run --verbose >> /app/logs/equisight_cron.log 2>&1
+
+# Data collection only every hour during market hours (IST: 09:15-15:30 = 03:45-10:00 UTC).
+# 0 4,5,6,7,8,9 * * 1-5 /usr/bin/python -m src.pipeline collect >> /app/logs/equisight_cron.log 2>&1
+
+# ---------------------------------------------------------------------------
+# Notes:
+# - The container image already sets ENTRYPOINT to `python -m src.pipeline`.
+#   When running outside Docker, invoke `python -m src.pipeline <command>` from
+#   the repository root.
+# - Set EQUISIGHT_RETRAIN_FREQUENCY_DAYS to control how often models are
+#   retrained (default: 7 days).
+# - Logs are appended to /app/logs/equisight_cron.log; ensure the directory
+#   exists and is writable.
+# ---------------------------------------------------------------------------

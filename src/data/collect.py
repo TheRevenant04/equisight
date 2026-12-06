@@ -164,6 +164,75 @@ def save_raw_data(
     return written
 
 
+def _raw_file_path(output_dir: Path | str, ticker: str, *, file_format: str) -> Path:
+    """Return the filesystem path for a ticker's raw data file."""
+    safe_name = ticker.replace(".", "_")
+    suffix = ".parquet" if file_format == "parquet" else ".csv"
+    return Path(output_dir) / f"{safe_name}{suffix}"
+
+
+def load_existing_raw_data(
+    output_dir: Path | str,
+    tickers: list[str],
+    *,
+    file_format: str = "parquet",
+) -> dict[str, pd.DataFrame]:
+    """Load existing raw price files from disk (file regime).
+
+    No network calls are made. Missing files are silently skipped and logged.
+
+    Args:
+        output_dir: Directory containing raw files.
+        tickers: List of tickers to load.
+        file_format: ``"parquet"`` or ``"csv"``.
+
+    Returns:
+        A mapping from ticker to its price DataFrame.
+    """
+    out_dir = Path(output_dir)
+    data: dict[str, pd.DataFrame] = {}
+    for ticker in tickers:
+        path = _raw_file_path(out_dir, ticker, file_format=file_format)
+        if not path.exists():
+            logger.warning("No existing raw file for %s at %s", ticker, path)
+            continue
+        try:
+            if file_format == "parquet":
+                df = pd.read_parquet(path)
+            else:
+                df = pd.read_csv(path, index_col=0, parse_dates=True)
+            df.index = pd.to_datetime(df.index)
+            if df.index.tz is not None:
+                df.index = df.index.tz_localize(None)
+            df = df.sort_index()
+            data[ticker] = df
+            logger.info("Loaded %d existing rows for %s from %s", len(df), ticker, path)
+        except Exception as exc:  # pragma: no cover - filesystem dependent
+            logger.error("Failed to load existing data for %s: %s", ticker, exc)
+    return data
+
+
+def last_date_per_ticker(
+    output_dir: Path | str,
+    tickers: list[str],
+    *,
+    file_format: str = "parquet",
+) -> dict[str, object]:
+    """Return the last available date per ticker from existing raw files.
+
+    Args:
+        output_dir: Directory containing raw files.
+        tickers: List of tickers.
+        file_format: ``"parquet"`` or ``"csv"``.
+
+    Returns:
+        A mapping from ticker to its last date (a ``Timestamp``) or ``None``
+        if no file exists.
+    """
+    data = load_existing_raw_data(output_dir, tickers, file_format=file_format)
+    return {ticker: (df.index.max() if len(df) else None) for ticker, df in data.items()}
+
+
 def validate_coverage(
     data: dict[str, pd.DataFrame],
     tickers: list[str],
@@ -238,11 +307,21 @@ def collect_market_data(
     output_dir: Path | str = "data/raw",
     file_format: str = "parquet",
     download_benchmark_data: bool = True,
+    mode: str = "download",
+    incremental: bool = False,
 ) -> dict[str, object]:
     """Run the full market data collection pipeline.
 
-    Downloads prices for every ticker in the universe, optionally downloads the
-    benchmark index, persists raw files, and validates coverage.
+    Supports two operating regimes:
+
+    * ``mode="download"`` (default): full refresh from Yahoo Finance for every
+      ticker in the universe.
+    * ``mode="file"``: load existing raw files from disk only; no network
+      calls are made. Use this to replicate results without re-downloading data.
+
+    When ``incremental=True`` (only meaningful with ``mode="download"``), only
+    observations newer than the last stored date per ticker are fetched and
+    appended to the existing files, avoiding redundant downloads.
 
     Args:
         universe: Tickers to collect. Defaults to ``UNIVERSE``.
@@ -251,39 +330,145 @@ def collect_market_data(
         output_dir: Directory for raw output files.
         file_format: ``"parquet"`` or ``"csv"``.
         download_benchmark_data: Whether to also fetch the benchmark index.
+        mode: ``"download"`` or ``"file"``.
+        incremental: Whether to incrementally update existing files with new
+            observations only.
 
     Returns:
-        A summary dict with keys ``data``, ``files``, ``validation``, and
-        ``benchmark``.
+        A summary dict with keys ``data``, ``files``, ``validation``, ``mode``,
+        ``incremental`` and ``benchmark``.
     """
-    tickers = universe if universe is not None else UNIVERSE
+    if mode not in ("download", "file"):
+        raise ValueError(f"Invalid mode: {mode!r}; expected 'download' or 'file'")
 
-    data = download_prices(tickers, start, end)
-    files = save_raw_data(data, output_dir, file_format=file_format)
+    tickers = universe if universe is not None else UNIVERSE
+    out_dir = Path(output_dir)
+
+    # ------------------------------------------------------------------
+    # Regime 1: file — load from disk only, no network calls.
+    # ------------------------------------------------------------------
+    if mode == "file":
+        data = load_existing_raw_data(out_dir, tickers, file_format=file_format)
+        validation = validate_coverage(data, tickers)
+        benchmark = None
+        if download_benchmark_data:
+            benchmark_df = load_existing_raw_data(
+                out_dir, [BENCHMARK_TICKER], file_format=file_format
+            )
+            benchmark = benchmark_df.get(BENCHMARK_TICKER)
+        passed = sum(1 for r in validation.values() if r["passed"])
+        logger.info(
+            "File regime complete: %d/%d tickers loaded from disk",
+            passed,
+            len(tickers),
+        )
+        return {
+            "data": data,
+            "files": {},
+            "validation": validation,
+            "mode": "file",
+            "incremental": False,
+            "benchmark": benchmark,
+        }
+
+    # ------------------------------------------------------------------
+    # Regime 2: download — fetch from Yahoo Finance.
+    # ------------------------------------------------------------------
+    # Determine the incremental start date per ticker when incremental=True.
+    incremental_starts: dict[str, str] = {}
+    if incremental:
+        last_dates = last_date_per_ticker(out_dir, tickers, file_format=file_format)
+        for ticker, last_date in last_dates.items():
+            if last_date is not None:
+                # Start fetching the day after the last stored date to avoid
+                # duplicating the most recent observation.
+                next_day = (pd.Timestamp(last_date) + pd.Timedelta(days=1)).strftime(
+                    "%Y-%m-%d"
+                )
+                incremental_starts[ticker] = next_day
+
+    data: dict[str, pd.DataFrame] = {}
+    for ticker in tickers:
+        ticker_start = incremental_starts.get(ticker, start)
+        try:
+            logger.info(
+                "Downloading market data for %s (%s to %s) incremental=%s",
+                ticker,
+                ticker_start,
+                end,
+                bool(incremental_starts.get(ticker)),
+            )
+            df = yf.download(
+                ticker,
+                start=ticker_start,
+                end=end,
+                progress=False,
+                auto_adjust=False,
+            )
+            if df is None or df.empty:
+                logger.warning("No data returned for %s", ticker)
+                continue
+            df = df.dropna(how="all")
+            if df.empty:
+                logger.warning("All rows empty for %s after dropping NaNs", ticker)
+                continue
+
+            # Incremental: merge with existing data and de-duplicate.
+            if incremental:
+                existing = load_existing_raw_data(
+                    out_dir, [ticker], file_format=file_format
+                ).get(ticker)
+                if existing is not None and len(existing):
+                    df = pd.concat([existing, df])
+                    df = df[~df.index.duplicated(keep="last")]
+                    df = df.sort_index()
+
+            data[ticker] = df
+            logger.info("Downloaded %d rows for %s", len(df), ticker)
+        except Exception as exc:  # pragma: no cover - network dependent
+            logger.error("Failed to download data for %s: %s", ticker, exc)
+
+    files = save_raw_data(data, out_dir, file_format=file_format)
     validation = validate_coverage(data, tickers)
 
     benchmark = None
     if download_benchmark_data:
-        benchmark = download_benchmark(BENCHMARK_TICKER, start, end)
+        bench_start = incremental_starts.get(BENCHMARK_TICKER, start)
+        benchmark = download_benchmark(BENCHMARK_TICKER, bench_start, end)
         if benchmark is not None:
+            # Incremental merge for benchmark too.
+            if incremental:
+                existing = load_existing_raw_data(
+                    out_dir, [BENCHMARK_TICKER], file_format=file_format
+                ).get(BENCHMARK_TICKER)
+                if existing is not None and len(existing):
+                    benchmark = pd.concat([existing, benchmark])
+                    benchmark = benchmark[~benchmark.index.duplicated(keep="last")]
+                    benchmark = benchmark.sort_index()
             benchmark_files = save_raw_data(
                 {BENCHMARK_TICKER: benchmark},
-                output_dir,
+                out_dir,
                 file_format=file_format,
             )
-            logger.info("Benchmark saved to %s", list(benchmark_files.values())[0])
+            logger.info(
+                "Benchmark saved to %s", list(benchmark_files.values())[0]
+            )
 
     passed = sum(1 for r in validation.values() if r["passed"])
     logger.info(
-        "Collection complete: %d/%d tickers passed validation",
+        "Collection complete: %d/%d tickers passed validation (mode=%s, incremental=%s)",
         passed,
         len(tickers),
+        mode,
+        incremental,
     )
 
     return {
         "data": data,
         "files": files,
         "validation": validation,
+        "mode": "download",
+        "incremental": incremental,
         "benchmark": benchmark,
     }
 

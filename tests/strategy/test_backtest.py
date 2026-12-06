@@ -224,3 +224,48 @@ def test_constants() -> None:
     assert DEFAULT_TRANSACTION_COST == 0.001
     assert DEFAULT_SLIPPAGE == 0.0005
     assert TRADING_DAYS_PER_YEAR == 252
+
+
+def test_simulate_exact_strategy(
+    price_panel: pd.DataFrame, predictions_df: pd.DataFrame
+) -> None:
+    """simulate_exact_strategy should return returns, holdings, and trades."""
+    from src.strategy.backtest import simulate_exact_strategy
+
+    returns, holdings, trades = simulate_exact_strategy(
+        predictions_df, price_panel, top_n=DEFAULT_TOP_N
+    )
+    assert len(returns) > 0
+    assert not holdings.empty
+    assert "capital_before_period" in holdings.columns
+
+
+def test_simulate_exact_strategy_with_stop_loss(
+    price_panel: pd.DataFrame, predictions_df: pd.DataFrame
+) -> None:
+    """simulate_exact_strategy should support stop-loss and confidence sizing."""
+    from src.strategy.backtest import simulate_exact_strategy
+
+    returns, holdings, trades = simulate_exact_strategy(
+        predictions_df,
+        price_panel,
+        top_n=2,
+        stop_loss=-0.05,
+        position_sizing="confidence",
+    )
+    assert len(returns) > 0
+    assert not holdings.empty
+
+
+def test_compute_rolling_returns() -> None:
+    """compute_rolling_returns should return rolling cumulative returns."""
+    from src.strategy.backtest import compute_rolling_returns
+
+    returns = pd.Series(
+        np.random.default_rng(0).normal(0.001, 0.02, size=100),
+        index=pd.date_range("2020-01-01", periods=100, freq="B"),
+    )
+    rolling = compute_rolling_returns(returns, window=20)
+    assert len(rolling) == len(returns)
+    # First 19 should be NaN
+    assert rolling.iloc[:19].isna().all()
