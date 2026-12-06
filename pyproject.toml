@@ -12,3 +12,9 @@ dependencies = [
     "scipy>=1.0.0",
     "joblib>=1.0.0",
 ]
+
+[project.optional-dependencies]
+dashboard = [
+    "streamlit>=1.28.0",
+    "plotly>=5.0.0",
+]
