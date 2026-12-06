@@ -8,3 +8,7 @@ wheels/
 
 # Virtual environments
 .venv
+
+# Model artefacts (root output dir only)
+/models/
+*.joblib
