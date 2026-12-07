@@ -580,6 +580,12 @@ The project is complete when:
 
 Free historical fundamental data may be incomplete. The project will use price and volume data as its primary time-series dataset and incorporate fundamentals where reliable information is available.
 
+### Data volume
+
+The tradable universe (~20–30 NSE mid- and small-cap companies with daily OHLCV data from 2015–2025) produces well under 1 million records. The Zoomcamp Data Sources criterion for a >1 million record dataset is therefore not met and is treated as a known gap.
+
+To satisfy this criterion, the raw data collection scope would need to be expanded to a broader NSE universe (on the order of 300–400 tickers) while keeping the tradable strategy universe at ~20–30 overlooked companies. This is optional and not required for the minimum passing score.
+
 ### Survivorship bias
 
 Using only companies that are currently listed may exclude businesses that failed, were acquired or were delisted.
