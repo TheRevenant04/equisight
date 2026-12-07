@@ -23,6 +23,11 @@ from sklearn.metrics import mean_absolute_error, mean_squared_error
 from sklearn.model_selection import GridSearchCV
 from scipy.stats import spearmanr
 
+try:
+    from xgboost import XGBRegressor
+except ImportError:  # pragma: no cover - optional dependency
+    XGBRegressor = None
+
 logger = logging.getLogger(__name__)
 
 # Default chronological split fractions.
@@ -229,6 +234,17 @@ CANDIDATE_MODELS: dict[str, object] = {
     ),
 }
 
+if XGBRegressor is not None:
+    CANDIDATE_MODELS["xgboost"] = XGBRegressor(
+        n_estimators=200,
+        max_depth=6,
+        learning_rate=0.05,
+        subsample=0.8,
+        colsample_bytree=0.8,
+        random_state=42,
+        n_jobs=-1,
+    )
+
 # Hyperparameter grids for tuning. Only models with tunable parameters are
 # included; LinearRegression has no hyperparameters to tune.
 HYPERPARAMETER_GRIDS: dict[str, dict[str, list]] = {
@@ -241,6 +257,14 @@ HYPERPARAMETER_GRIDS: dict[str, dict[str, list]] = {
         "min_samples_split": [2, 5, 10],
     },
 }
+
+if XGBRegressor is not None:
+    HYPERPARAMETER_GRIDS["xgboost"] = {
+        "n_estimators": [100, 200],
+        "max_depth": [4, 6, 8],
+        "learning_rate": [0.01, 0.05, 0.1],
+        "subsample": [0.8, 1.0],
+    }
 
 
 def train_candidate_models(
