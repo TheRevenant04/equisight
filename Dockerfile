@@ -4,7 +4,8 @@ FROM python:3.13-slim
 WORKDIR /app
 
 # System dependencies (build tools for some Python packages).
-RUN apt-get update && apt-get install -y --no-install-recommends \
+# apt-get upgrade patches known CVEs in the base image (e.g. OpenSSL, libexpat).
+RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends \
     build-essential \
     curl \
     && rm -rf /var/lib/apt/lists/*
