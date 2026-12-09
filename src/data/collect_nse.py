@@ -85,6 +85,41 @@ def _to_dataframe(payload: object, default_columns: Optional[list[str]] = None) 
     return pd.DataFrame(columns=default_columns or [])
 
 
+def _load_existing_df(
+    out_dir: Path, name: str, *, file_format: str
+) -> pd.DataFrame:
+    """Load an existing NSE artefact from disk, or return an empty DataFrame.
+
+    Used by incremental mode so new observations can be appended to previously
+    collected data without duplicating rows.
+    """
+    suffix = ".parquet" if file_format == "parquet" else ".csv"
+    path = out_dir / f"{name}{suffix}"
+    if not path.exists():
+        return pd.DataFrame()
+    try:
+        if file_format == "parquet":
+            return pd.read_parquet(path)
+        return pd.read_csv(path, index_col=0)
+    except Exception as exc:  # pragma: no cover - filesystem dependent
+        logger.warning("Failed to load existing %s from %s: %s", name, path, exc)
+        return pd.DataFrame()
+
+
+def _merge_append(existing: pd.DataFrame, new: pd.DataFrame) -> pd.DataFrame:
+    """Append ``new`` rows to ``existing`` and drop exact duplicates.
+
+    Returns the combined DataFrame with the index reset.
+    """
+    if existing.empty:
+        return new.reset_index(drop=True)
+    if new.empty:
+        return existing.reset_index(drop=True)
+    combined = pd.concat([existing, new], ignore_index=True)
+    combined = combined.drop_duplicates()
+    return combined.reset_index(drop=True)
+
+
 def get_nse_client() -> Optional[Nse]:
     """Return an ``Nse`` client, or ``None`` if ``nsepython`` is unavailable."""
     if Nse is None:
@@ -207,12 +242,18 @@ def collect_nse_data(
     include_fii_dii: bool = True,
     include_deals: bool = True,
     include_delivery: bool = True,
+    incremental: bool = False,
 ) -> dict[str, object]:
     """Run the NSE data collection pipeline.
 
     Fetches equity info, FII/DII activity, bulk/block deals, and delivery
     data from NSE India. Each artefact is persisted to ``output_dir`` so the
     pipeline can operate in file regime on subsequent runs.
+
+    When ``incremental=True``, existing artefacts are loaded and new
+    observations are appended (de-duplicated) instead of being overwritten.
+    Delivery data is merged per symbol; equity info, FII/DII and deal snapshots
+    are refreshed in place.
 
     Args:
         universe: NSE symbols without the ``.NS`` suffix (e.g. ``["TITAN"]``).
@@ -223,6 +264,8 @@ def collect_nse_data(
         include_fii_dii: Whether to fetch FII/DII activity.
         include_deals: Whether to fetch bulk and block deals.
         include_delivery: Whether to fetch per-symbol delivery data.
+        incremental: Whether to append to existing artefacts instead of
+            overwriting them.
 
     Returns:
         A summary dict with keys ``files``, ``equity_info``, ``fii_dii``,
@@ -266,6 +309,11 @@ def collect_nse_data(
         if include_delivery:
             df = fetch_delivery_data(client, symbol)
             if not df.empty:
+                if incremental:
+                    existing = _load_existing_df(
+                        out_dir, f"{symbol}_delivery", file_format=file_format
+                    )
+                    df = _merge_append(existing, df)
                 delivery[symbol] = df
                 path = out_dir / f"{symbol}_delivery.{file_format}"
                 if file_format == "parquet":
@@ -350,11 +398,20 @@ def collect_nse_data(
 
 def main() -> None:
     """CLI entry point for NSE data collection."""
+    import argparse
+
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
     )
-    collect_nse_data()
+    parser = argparse.ArgumentParser(description="Collect NSE India market data")
+    parser.add_argument(
+        "--incremental",
+        action="store_true",
+        help="Append new observations to existing artefacts instead of overwriting",
+    )
+    args = parser.parse_args()
+    collect_nse_data(incremental=args.incremental)
 
 
 if __name__ == "__main__":
