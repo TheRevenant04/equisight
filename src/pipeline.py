@@ -59,6 +59,35 @@ def run_collect(
     )
 
 
+def run_collect_nse(
+    *,
+    universe: Optional[list[str]] = None,
+    output_dir: Path | str = "data/raw/nse",
+    file_format: str = "parquet",
+    include_equity_info: bool = True,
+    include_fii_dii: bool = True,
+    include_deals: bool = True,
+    include_delivery: bool = True,
+) -> None:
+    """Run the NSE India data collection stage.
+
+    Collects equity info, FII/DII activity, bulk/block deals and delivery
+    data from NSE India via ``nsepython`` and persists artefacts to
+    ``output_dir``.
+    """
+    from src.data.collect_nse import collect_nse_data
+
+    collect_nse_data(
+        universe=universe,
+        output_dir=output_dir,
+        file_format=file_format,
+        include_equity_info=include_equity_info,
+        include_fii_dii=include_fii_dii,
+        include_deals=include_deals,
+        include_delivery=include_delivery,
+    )
+
+
 def run_prepare(
     *,
     input_dir: Path | str = "data/raw",
@@ -424,6 +453,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True)
 
     sub.add_parser("collect", help="Collect market data")
+    sub.add_parser("collect-nse", help="Collect NSE India fundamental data")
     sub.add_parser("prepare", help="Clean and prepare data")
     sub.add_parser("features", help="Build features and target")
     sub.add_parser("train", help="Train predictive models")
@@ -444,6 +474,8 @@ def main(argv: Optional[list[str]] = None) -> None:
     command = args.command
     if command == "collect":
         run_collect()
+    elif command == "collect-nse":
+        run_collect_nse()
     elif command == "prepare":
         run_prepare()
     elif command == "features":

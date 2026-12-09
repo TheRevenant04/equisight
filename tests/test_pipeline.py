@@ -25,6 +25,7 @@ def test_build_parser_has_all_subcommands() -> None:
             break
     assert subcommands == {
         "collect",
+        "collect-nse",
         "prepare",
         "features",
         "train",
