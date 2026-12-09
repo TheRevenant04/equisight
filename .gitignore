@@ -13,6 +13,9 @@ wheels/
 /models/
 *.joblib
 
+# Generated data (never committed; produced at runtime by the pipeline)
+/data/raw/nse/
+
 # Pytest
 .pytest_cache/
 

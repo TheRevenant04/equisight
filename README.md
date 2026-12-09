@@ -29,16 +29,26 @@ Can a predictive model combining financial quality, market-attention proxies, an
 |-----------|-----------|
 | Language | Python |
 | Market data | yfinance |
+| NSE market-structure data | nsepython (NSE India API) |
 | Data processing | Pandas |
 | Numerical analysis | NumPy |
 | Visualisation | Matplotlib, Seaborn, Plotly |
 | Machine learning | Scikit-learn |
 | Dashboard | Streamlit |
 
+## Data Sources
+
+| Source | Data | Use |
+|--------|------|-----|
+| **Yahoo Finance** (`yfinance`) | Daily OHLCV prices, adjusted close, volume | Primary price/volume features |
+| **NSE India** (`nsepython`) | Equity quotes, FII/DII flows, bulk/block deals, delivery quantity | Market-structure and attention features |
+| **Manual CSVs** (`src/data/fundamentals.py`) | Quarterly financials (revenue, net profit, ROE, debt/equity, etc.) | Fundamental quality features aligned by publication date |
+
 ## Pipeline Commands
 
 ```
 python -m src.data.collect
+python -m src.data.collect-nse        # optional: NSE India data
 python -m src.data.prepare
 python -m src.features.build
 python -m src.models.train
