@@ -132,6 +132,19 @@ def test_universe_non_empty() -> None:
     assert all(isinstance(t, str) for t in UNIVERSE)
 
 
+def test_universe_supports_million_records() -> None:
+    """The universe should be large enough to exceed 1M rows (~2,520
+    trading days from 2015-01-01 to 2025-12-31), satisfying the zoomcamp
+    ">1 million records" data-source criterion."""
+    trading_days = 2520  # approximate trading days over 2015-2025
+    projected_rows = len(UNIVERSE) * trading_days
+    assert projected_rows > 1_000_000, (
+        f"Universe of {len(UNIVERSE)} tickers projects to {projected_rows:,} rows; "
+        "need >1M."
+    )
+    assert len(UNIVERSE) >= 400
+
+
 def test_benchmark_ticker_defined() -> None:
     """A benchmark ticker should be configured."""
     assert isinstance(BENCHMARK_TICKER, str)

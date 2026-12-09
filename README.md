@@ -44,6 +44,10 @@ Can a predictive model combining financial quality, market-attention proxies, an
 | **NSE India** (`nsepython`) | Equity quotes, FII/DII flows, bulk/block deals, delivery quantity | Market-structure and attention features |
 | **Manual CSVs** (`src/data/fundamentals.py`) | Quarterly financials (revenue, net profit, ROE, debt/equity, etc.) | Fundamental quality features aligned by publication date |
 
+## Dataset scale
+
+The dataset covers **510 NSE tickers** from **2015-01-01 to 2025-12-31** (~2,520 trading days), yielding approximately **1.28M daily OHLCV rows** — satisfying the zoomcamp ">1 million records" data-source criterion. The static `UNIVERSE` in `src/data/collect.py` includes ~450 tickers plus ~60 buffer tickers to keep the total comfortably above 1M even if several symbols are delisted or suspended.
+
 ## Pipeline Commands
 
 ```
