@@ -56,6 +56,42 @@ python -m src.models.predict
 python -m src.strategy.backtest
 ```
 
+## Automation
+
+The pipeline supports two operating regimes for data collection:
+
+| Regime | Command | Behavior |
+|--------|---------|----------|
+| **Download** (default) | `python -m src.pipeline collect --mode download` | Fetches fresh data from Yahoo Finance and NSE India. |
+| **File** | `python -m src.pipeline collect --mode file` | Loads existing raw files from disk only; no network calls. Fast replication without re-downloading data. |
+
+Use the consolidated pipeline entry point to run the full end-to-end workflow:
+
+```
+python -m src.pipeline run                    # download regime (default)
+python -m src.pipeline run --mode file        # file regime (cached data only)
+```
+
+### Incremental data loading
+
+Both the yfinance collector (`src.data.collect`) and the NSE collector
+(`src.data.collect_nse`) support incremental, append-only updates:
+
+```
+python -m src.pipeline collect --incremental        # yfinance only
+python -m src.pipeline collect-nse --incremental    # NSE delivery data
+python -m src.pipeline run --incremental            # full pipeline, incremental collect
+```
+
+When `--incremental` is set, only observations newer than the last stored date
+per ticker/symbol are fetched and appended to existing files. Historical data is
+never re-downloaded or duplicated. Collected artefacts live under `data/raw/`
+and `data/raw/nse/` and are intentionally excluded from version control
+(`.gitignore`), so they persist on drive across runs.
+
+Cron-friendly schedules are provided in `equisight.cron` (e.g., daily full
+pipeline after market close, or hourly data collection during market hours).
+
 ## Documentation
 
 See [Product Specifications](docs/product_specifications.md) for the complete requirements, implementation details, and acceptance criteria.

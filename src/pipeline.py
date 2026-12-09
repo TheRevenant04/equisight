@@ -45,8 +45,20 @@ def run_collect(
     output_dir: Path | str = "data/raw",
     file_format: str = "parquet",
     download_benchmark: bool = True,
+    mode: str = "download",
+    incremental: bool = False,
 ) -> None:
-    """Run the data collection stage."""
+    """Run the data collection stage.
+
+    Supports two operating regimes:
+
+    * ``mode="download"`` (default): full refresh from Yahoo Finance.
+    * ``mode="file"``: load existing raw files from disk only; no network calls.
+
+    When ``incremental=True`` (only meaningful with ``mode="download"``), only
+    observations newer than the last stored date per ticker are fetched and
+    appended to existing files.
+    """
     from src.data.collect import collect_market_data
 
     collect_market_data(
@@ -56,6 +68,8 @@ def run_collect(
         output_dir=output_dir,
         file_format=file_format,
         download_benchmark_data=download_benchmark,
+        mode=mode,
+        incremental=incremental,
     )
 
 
@@ -68,12 +82,16 @@ def run_collect_nse(
     include_fii_dii: bool = True,
     include_deals: bool = True,
     include_delivery: bool = True,
+    incremental: bool = False,
 ) -> None:
     """Run the NSE India data collection stage.
 
     Collects equity info, FII/DII activity, bulk/block deals and delivery
     data from NSE India via ``nsepython`` and persists artefacts to
     ``output_dir``.
+
+    When ``incremental=True``, existing artefacts are loaded and new
+    observations are appended (de-duplicated) instead of being overwritten.
     """
     from src.data.collect_nse import collect_nse_data
 
@@ -85,6 +103,7 @@ def run_collect_nse(
         include_fii_dii=include_fii_dii,
         include_deals=include_deals,
         include_delivery=include_delivery,
+        incremental=incremental,
     )
 
 
@@ -418,16 +437,29 @@ def run_all(
     top_n: int = 5,
     transaction_cost: float = 0.001,
     slippage: float = 0.0005,
+    mode: str = "download",
+    incremental: bool = False,
 ) -> None:
     """Run the complete end-to-end pipeline.
 
     Executes collect -> prepare -> features -> train -> predict -> backtest
     sequentially.
+
+    The ``mode`` and ``incremental`` toggles are forwarded to the data
+    collection stage, so the full pipeline can run in file regime (fast
+    replication from cached data) or download regime (fetch latest data),
+    with optional incremental append-only updates.
     """
     timestamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
     logger.info("Starting full pipeline run at %s", timestamp)
 
-    run_collect(universe=universe, start=start, end=end)
+    run_collect(
+        universe=universe,
+        start=start,
+        end=end,
+        mode=mode,
+        incremental=incremental,
+    )
     run_prepare()
     run_features(include_target=True)
     run_train()
@@ -452,14 +484,46 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
-    sub.add_parser("collect", help="Collect market data")
-    sub.add_parser("collect-nse", help="Collect NSE India fundamental data")
+    collect_p = sub.add_parser("collect", help="Collect market data")
+    collect_p.add_argument(
+        "--mode",
+        choices=["download", "file"],
+        default="download",
+        help="Data collection regime: download from sources or load from disk",
+    )
+    collect_p.add_argument(
+        "--incremental",
+        action="store_true",
+        help="Incrementally update existing data files with new observations only",
+    )
+
+    collect_nse_p = sub.add_parser(
+        "collect-nse", help="Collect NSE India market-structure data"
+    )
+    collect_nse_p.add_argument(
+        "--incremental",
+        action="store_true",
+        help="Append new observations to existing artefacts instead of overwriting",
+    )
+
     sub.add_parser("prepare", help="Clean and prepare data")
     sub.add_parser("features", help="Build features and target")
     sub.add_parser("train", help="Train predictive models")
     sub.add_parser("predict", help="Generate predictions")
     sub.add_parser("backtest", help="Run strategy backtest")
-    sub.add_parser("run", help="Run the full pipeline")
+
+    run_p = sub.add_parser("run", help="Run the full pipeline")
+    run_p.add_argument(
+        "--mode",
+        choices=["download", "file"],
+        default="download",
+        help="Data collection regime: download from sources or load from disk",
+    )
+    run_p.add_argument(
+        "--incremental",
+        action="store_true",
+        help="Incrementally update existing data files with new observations only",
+    )
 
     return parser
 
@@ -473,9 +537,19 @@ def main(argv: Optional[list[str]] = None) -> None:
 
     command = args.command
     if command == "collect":
-        run_collect()
+        run_collect(
+            mode=getattr(args, "mode", "download"),
+            incremental=getattr(args, "incremental", False),
+        )
     elif command == "collect-nse":
-        run_collect_nse()
+        run_collect_nse(
+            incremental=getattr(args, "incremental", False),
+        )
+    elif command == "run":
+        run_all(
+            mode=getattr(args, "mode", "download"),
+            incremental=getattr(args, "incremental", False),
+        )
     elif command == "prepare":
         run_prepare()
     elif command == "features":
@@ -486,8 +560,6 @@ def main(argv: Optional[list[str]] = None) -> None:
         run_predict()
     elif command == "backtest":
         run_backtest()
-    elif command == "run":
-        run_all()
     else:  # pragma: no cover - argparse handles unknown commands
         parser.error(f"Unknown command: {command}")
 
