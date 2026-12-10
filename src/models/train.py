@@ -23,6 +23,8 @@ from sklearn.metrics import mean_absolute_error, mean_squared_error
 from sklearn.model_selection import GridSearchCV
 from scipy.stats import spearmanr
 
+from src.features.build import TO_PREDICT
+
 try:
     from xgboost import XGBRegressor
 except ImportError:  # pragma: no cover - optional dependency
@@ -36,10 +38,11 @@ VAL_FRAC: float = 0.2
 # Test gets the remaining 0.2.
 
 # Default feature columns excluded from the model feature set.
+# Built from the explicit TO_PREDICT target set plus metadata columns.
 NON_FEATURE_COLUMNS: list[str] = [
     "ticker",
     "date",
-    "target_20d",
+    *TO_PREDICT,
     "target",
     "is_suspended",
 ]
