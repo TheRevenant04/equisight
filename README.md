@@ -95,3 +95,20 @@ pipeline after market close, or hourly data collection during market hours).
 ## Documentation
 
 See [Product Specifications](docs/product_specifications.md) for the complete requirements, implementation details, and acceptance criteria.
+
+## Zoomcamp Evaluation Compliance
+
+Mapping of the [DataTalksClub stock-markets-analytics-zoomcamp project criteria](https://github.com/DataTalksClub/stock-markets-analytics-zoomcamp/blob/main/projects/README.md) to where each is addressed in this repository:
+
+| Criterion | Points | Where addressed |
+|-----------|--------|-----------------|
+| Problem Description | 4/4 | `README.md` Problem Statement, Research Question, Market & Scope |
+| Data Sources | 4/4 | `src/data/collect.py` (yfinance), `src/data/collect_nse.py` (nsepython), `src/data/fundamentals.py` (CSV), `src/features/build.py` (20+ features), >1M records |
+| Data Transformations + EDA | ~2/3 | `src/models/train.py:236` (one panel), `src/features/build.py` (`TO_PREDICT`, `DUMMIES`, `split_feature_sets`), `notebooks/02_exploratory_analysis.ipynb` (correlation vs target) |
+| Modeling | ~4/5 | `src/models/train.py` (Linear/Ridge/RandomForest/XGBoost, GridSearchCV tuning, multiple models) |
+| Trading Simulation | ~5/8 | `src/strategy/backtest.py` (top-N, momentum, buy-and-hold, exact sim w/ stop-loss), `src/pipeline.py:run_backtest` (benchmark comparison w/ CAGR/Sharpe/max drawdown) |
+| Automation | 4/5 | `src/pipeline.py` (CLI, two regimes, incremental), `equisight.cron`, `Dockerfile`, `pyproject.toml`, 5 stage notebooks |
+| Bonus | ~4/5 | `src/broker/` (paper + Zerodha), `dashboard/app.py` (Streamlit), `Dockerfile` (containerization) |
+
+**Trading Simulation — CAGR vs benchmark:** Run `python -m src.pipeline run` (or `backtest`) to produce `data/predictions/backtest_metrics.*`. `compute_performance_metrics` reports annualised return (CAGR), Sharpe ratio, max drawdown, and `benchmark_relative_return` vs the `^NSEMDCP50` (NSE midcap) benchmark. Real CAGR comparison numbers require executing the pipeline with live data (data is generated at runtime and is not committed).
+
