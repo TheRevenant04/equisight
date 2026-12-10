@@ -16,13 +16,16 @@ import joblib
 import numpy as np
 import pandas as pd
 
+from src.features.build import TO_PREDICT
+
 logger = logging.getLogger(__name__)
 
 # Columns that are not model features.
+# Built from the explicit TO_PREDICT target set plus metadata columns.
 NON_FEATURE_COLUMNS: list[str] = [
     "ticker",
     "date",
-    "target_20d",
+    *TO_PREDICT,
     "target",
     "is_suspended",
 ]

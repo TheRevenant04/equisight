@@ -37,6 +37,38 @@ ATR_WINDOW: int = 14
 
 
 # ---------------------------------------------------------------------------
+# Feature-set definitions (per zoomcamp Data Transformations criterion)
+# ---------------------------------------------------------------------------
+
+# Target variable(s) to predict (TO_PREDICT).
+TO_PREDICT: list[str] = [f"target_{TARGET_HORIZON}d"]
+
+# Categorical/dummy feature columns. No dummy features are currently produced
+# by the feature builder; kept as an explicit, documented set so the feature-set
+# split (TO_PREDICT / NUMERIC / DUMMIES) is visible and inspectable.
+DUMMIES: list[str] = []
+
+
+def split_feature_sets(df: pd.DataFrame) -> dict[str, list[str]]:
+    """Split a DataFrame's columns into TO_PREDICT, NUMERIC and DUMMIES sets.
+
+    Returns a dict with keys ``to_predict``, ``numeric`` and ``dummies``.
+    Numeric columns are those with a numeric dtype that are not in TO_PREDICT
+    or DUMMIES.
+    """
+    numeric = [
+        c
+        for c in df.columns
+        if c not in TO_PREDICT and c not in DUMMIES and pd.api.types.is_numeric_dtype(df[c])
+    ]
+    return {
+        "to_predict": list(TO_PREDICT),
+        "numeric": numeric,
+        "dummies": list(DUMMIES),
+    }
+
+
+# ---------------------------------------------------------------------------
 # Price-based returns
 # ---------------------------------------------------------------------------
 
