@@ -330,6 +330,7 @@ def run_backtest(
         _to_price_panel,
         compute_performance_metrics,
         simulate_buy_and_hold,
+        simulate_exact_strategy,
         simulate_momentum_strategy,
         simulate_top_five_strategy,
         save_results,
@@ -389,13 +390,25 @@ def run_backtest(
     bh_rets = simulate_buy_and_hold(price_panel)
     mom_rets = simulate_momentum_strategy(price_panel, top_n=top_n)
 
+    # Advanced risk-managed simulation: capital reinvestment + stop-loss.
+    exact_rets, exact_holdings, trades = simulate_exact_strategy(
+        preds,
+        price_panel,
+        top_n=top_n,
+        transaction_cost=transaction_cost,
+        slippage=slippage,
+        stop_loss=-0.10,
+        position_sizing="equal",
+    )
+
     # Align all returns to a common index.
     common_index = strategy_rets.index.intersection(bh_rets.index).intersection(
         mom_rets.index
-    )
+    ).intersection(exact_rets.index)
     combined = pd.DataFrame(
         {
             "strategy": strategy_rets.reindex(common_index),
+            "exact_strategy": exact_rets.reindex(common_index),
             "buy_and_hold": bh_rets.reindex(common_index),
             "momentum": mom_rets.reindex(common_index),
         }
@@ -414,6 +427,14 @@ def run_backtest(
     holdings_path = out_dir / "holdings.parquet"
     holdings.to_parquet(holdings_path, index=False)
     logger.info("Saved holdings to %s", holdings_path)
+
+    exact_holdings_path = out_dir / "exact_holdings.parquet"
+    exact_holdings.to_parquet(exact_holdings_path, index=False)
+    logger.info("Saved exact-simulation holdings to %s", exact_holdings_path)
+
+    trades_path = out_dir / "trades.parquet"
+    trades.to_parquet(trades_path, index=False)
+    logger.info("Saved exact-simulation trade log to %s", trades_path)
 
     save_results(combined, metrics, out_dir)
 
